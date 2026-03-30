@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+    <meta charset="UTF-8">
+    <title>GBA 藥品區塊鏈溯源演示 | FYP</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            max-width: 900px;
+            margin: 20px auto;
+            padding: 20px;
+            background: #f0f2f5;
+        }
+        .card {
+            background: white;
+            border-radius: 16px;
+            padding: 20px;
+            margin-bottom: 20px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        h2 {
+            color: #1a7f37;
+        }
+        .block {
+            background: #e6f4ea;
+            border-left: 6px solid #1a7f37;
+            padding: 12px;
+            margin: 12px 0;
+            border-radius: 8px;
+            font-family: monospace;
+        }
+        button {
+            background: #1a7f37;
+            color: white;
+            border: none;
+            padding: 8px 16px;
+            border-radius: 20px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0f5c28;
+        }
+        input, select {
+            padding: 6px;
+            margin: 5px;
+        }
+        .hash {
+            font-family: monospace;
+            background: #f4f4f4;
+            padding: 4px 8px;
+            border-radius: 6px;
+            word-break: break-all;
+        }
+        .warning {
+            color: #d32f2f;
+            font-size: 0.9em;
+        }
+    </style>
+</head>
+<body>
+
+<h1>📦 GBA 藥品供應鏈區塊鏈溯源演示</h1>
+<p>基於 SHA-256 的簡單區塊鏈 — 模擬「不可篡改」與「全程溯源」</p>
+
+<div class="card">
+    <h2>➕ 新增藥品記錄</h2>
+    <input type="text" id="drugName" placeholder="藥品名稱 (例如：必理痛)" value="必理痛">
+    <input type="text" id="manufacturer" placeholder="生產商" value="廣州藥業">
+    <button onclick="addBlock()">🔗 記錄上鏈</button>
+</div>
+
+<div class="card">
+    <h2>🔗 區塊鏈帳本 (不可篡改)</h2>
+    <div id="chainDisplay">等待載入...</div>
+    <button onclick="tamper()">⚠️ 嘗試篡改第一個區塊</button>
+    <button onclick="verifyIntegrity()">✅ 驗證區塊鏈完整性</button>
+    <p id="verifyMsg" class="warning"></p>
+</div>
+
+<script>
+    // 簡單的 SHA-256 實作 (純前端，無需外部庫)
+    async function sha256(message) {
+        const msgBuffer = new TextEncoder().encode(message);
+        const hashBuffer = await crypto.subtle.digest('SHA-256', msgBuffer);
+        const hashArray = Array.from(new Uint8Array(hashBuffer));
+        const hashHex = hashArray.map(b => b.toString(16).padStart(2, '0')).join('');
+        return hashHex;
+    }
+
+    class Block {
+        constructor(index, timestamp, drugName, manufacturer, previousHash = '') {
+            this.index = index;
+            this.timestamp = timestamp;
+            this.drugName = drugName;
+            this.manufacturer = manufacturer;
+            this.previousHash = previousHash;
+            this.hash = '';
+        }
+
+        async computeHash() {
+            const data = this.index + this.timestamp + this.drugName + this.manufacturer + this.previousHash;
+            this.hash = await sha256(data);
+            return this.hash;
+        }
+    }
+
+    class Blockchain {
+        constructor() {
+            this.chain = [];
+        }
+
+        async createGenesisBlock() {
+            const genesis = new Block(0, new Date().toISOString(), "創世區塊", "系統", "0");
+            await genesis.computeHash();
+            this.chain.push(genesis);
+        }
+
+        async addBlock(drugName, manufacturer) {
+            const previousBlock = this.chain[this.chain.length - 1];
+            const newIndex = previousBlock.index + 1;
+            const newBlock = new Block(newIndex, new Date().toISOString(), drugName, manufacturer, previousBlock.hash);
+            await newBlock.computeHash();
+            this.chain.push(newBlock);
+        }
+
+        async isChainValid() {
+            for (let i = 1; i < this.chain.length; i++) {
+                const currentBlock = this.chain[i];
+                const previousBlock = this.chain[i-1];
+
+                // 驗證 current block 的 hash 是否正確
+                const computedHash = await currentBlock.computeHash();
+                if (currentBlock.hash !== computedHash) {
+                    return { valid: false, reason: `區塊 ${i} 的 hash 無效 (資料被篡改)` };
+                }
+                // 驗證指針
+                if (currentBlock.previousHash !== previousBlock.hash) {
+                    return { valid: false, reason: `區塊 ${i} 的 previousHash 不正確 (鏈條斷裂)` };
+                }
+            }
+            return { valid: true, reason: "區塊鏈完整，未被篡改 ✅" };
+        }
+
+        // 刻意破壞：修改某個區塊的資料
+        tamperBlock(index, newDrugName) {
+            if (index < this.chain.length && index > 0) { // 不篡改創世區塊
+                this.chain[index].drugName = newDrugName;
+                this.chain[index].hash = ""; // 清空 hash，下次驗證會重新計算並失敗
+            }
+        }
+    }
+
+    let myChain = new Blockchain();
+
+    async function init() {
+        await myChain.createGenesisBlock();
+        // 加入幾個示範藥品
+        await myChain.addBlock("維他命C 100mg", "香港健康製藥");
+        await myChain.addBlock("感冒清熱沖劑", "珠海生物科技");
+        await myChain.addBlock("布洛芬緩釋膠囊", "深圳海普瑞");
+        renderChain();
+    }
+
+    async function renderChain() {
+        const container = document.getElementById("chainDisplay");
+        let html = '';
+        for (let i = 0; i < myChain.chain.length; i++) {
+            const b = myChain.chain[i];
+            html += `
+                <div class="block">
+                    <strong>🔹 區塊索引 #${b.index}</strong><br>
+                    藥品名稱：${b.drugName}<br>
+                    生產商：${b.manufacturer}<br>
+                    時間戳：${b.timestamp}<br>
+                    前一區塊 Hash：<span class="hash">${b.previousHash.substring(0, 20)}...</span><br>
+                    當前區塊 Hash：<span class="hash">${b.hash.substring(0, 20)}...</span>
+                </div>
+            `;
+        }
+        container.innerHTML = html;
+    }
+
+    async function addBlock() {
+        const drug = document.getElementById("drugName").value.trim();
+        const maker = document.getElementById("manufacturer").value.trim();
+        if (drug === "" || maker === "") {
+            alert("請輸入藥品名稱及生產商");
+            return;
+        }
+        await myChain.addBlock(drug, maker);
+        await renderChain();
+        document.getElementById("verifyMsg").innerHTML = "";
+    }
+
+    async function tamper() {
+        if (myChain.chain.length > 1) {
+            myChain.tamperBlock(1, "被篡改的假藥 (無效成分)");
+            await renderChain();
+            document.getElementById("verifyMsg").innerHTML = "⚠️ 已執行篡改操作，請點擊「驗證區塊鏈完整性」查看效果";
+        } else {
+            alert("沒有足夠的區塊可篡改");
+        }
+    }
+
+    async function verifyIntegrity() {
+        const result = await myChain.isChainValid();
+        const msgDiv = document.getElementById("verifyMsg");
+        if (result.valid) {
+            msgDiv.innerHTML = `✅ ${result.reason}`;
+            msgDiv.style.color = "#1a7f37";
+        } else {
+            msgDiv.innerHTML = `❌ ${result.reason}`;
+            msgDiv.style.color = "#d32f2f";
+        }
+    }
+
+    init();
+</script>
+
+<p><strong>📌 說明：</strong><br>
+- 每個藥品區塊都包含「前一區塊的 Hash」，形成鏈條。<br>
+- 點擊「嘗試篡改」會修改藥品名稱，再點「驗證完整性」即可發現區塊鏈失效。<br>
+- 這模擬了區塊鏈的 <strong>不可篡改性</strong>，適用於藥品防偽溯源。
+</p>
+
+</body>
+</html>
